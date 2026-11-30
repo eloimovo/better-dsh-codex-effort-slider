@@ -2079,7 +2079,8 @@ section("30. 自建浮层：双页 carousel 的舞台（两页同步位移的那
 
   // 位移只由 CSS 规则表达（参考实现那四条）
   const css = picker.PICKER_CSS;
-  ok(css.indexOf(".cxp-page[data-slot='1']{transform:translateX(0)}") > 0, "[30] page1 原位");
+  // page1 原位：规则里还带着页内滚动（`overflow-y:auto` 等），所以只断言位移这一段的开头
+  ok(css.indexOf(".cxp-page[data-slot='1']{transform:translateX(0);") > 0, "[30] page1 原位");
   ok(css.indexOf(".cxp-page[data-slot='2']{transform:translateX(100%)}") > 0, "[30] page2 停在右边一屏之外");
   ok(css.indexOf("[data-view='2'] .cxp-page[data-slot='1']{transform:translateX(-100%)}") > 0, "[30] 进二级：page1 往左走一屏");
   ok(css.indexOf("[data-view='2'] .cxp-page[data-slot='2']{transform:translateX(0)}") > 0, "[30] 进二级：page2 同步回到 0（两页一起动，边缘全程贴合）");
@@ -2656,10 +2657,42 @@ section("37. 审核回归：死区 / 星空宽度 / 样式标记 / slow 规则 /
   {
     const scene = await setupPicker();
     const api = internalsOf(scene.bundle);
-    eq(api.PICKER_STYLE_MARKER, "better-dsh-codex-effort-slider/picker", "[37] 标记 = <包名>/picker（不是 undefined/picker）");
+    // 标记是 `<包名>/picker@<版本>`：版本号是**必须**的（见下面 #3b 的理由）
+    ok(api.PICKER_STYLE_MARKER.startsWith("better-dsh-codex-effort-slider/picker@"),
+      "[37] 标记 = <包名>/picker@<版本>（不是 undefined/picker）");
     const markers = scene.document.head.querySelectorAll("style").map((t) => t.getAttribute("data-plugin-css"));
     eq(markers.indexOf("undefined/picker"), -1, "[37] 文档里不存在 undefined/ 前缀的标记");
-    ok(markers.indexOf("better-dsh-codex-effort-slider/picker") >= 0, "[37] 浮层样式用的是带包名的标记（去重不会误撞别人的样式表）");
+    ok(markers.some((m) => typeof m === "string" && m.startsWith("better-dsh-codex-effort-slider/picker")),
+      "[37] 浮层样式用的是带包名的标记（去重不会误撞别人的样式表）");
+  }
+
+  // ── #3b 改了 picker 样式后必须能生效：标记里带版本号，否则 installStyles 永远复用旧 style ──
+  {
+    const scene = await setupPicker();
+    const api = internalsOf(scene.bundle);
+    // 标记必须与裸 "<包名>/picker" 不同 —— 否则改了 PICKER_CSS 之后刷新页面仍是旧规则
+    // （installStyles 按标记去重，命中就直接 return，从不替换内容）
+    ok(api.PICKER_STYLE_MARKER !== "better-dsh-codex-effort-slider/picker",
+      "[37] 样式标记带版本号（改样式后能真正注入，而不是静默复用旧 style）");
+    ok(/@\d+\.\d+\.\d+$/.test(api.PICKER_STYLE_MARKER),
+      "[37] 版本号形如 @x.y.z（便于跟着 package.json 抬）");
+  }
+
+  // ── #3c 一级页必须可滚：长 provider 名折行时，多出来的行不能被 overflow:hidden 永久裁掉 ──
+  {
+    const scene = await setupPicker();
+    const css = internalsOf(scene.bundle).PICKER_CSS;
+    const page1At = css.indexOf(".cxp-page[data-slot='1']{");
+    const page1 = css.slice(page1At, css.indexOf("}", page1At));
+    ok(page1.indexOf("overflow-y:auto") > 0, "[37] 一级页可滚（最后一行的救生圈）");
+    ok(page1.indexOf("overscroll-behavior:contain") > 0,
+      "[37] 一级页滚到头不把面板外的页面一起带走");
+    // provider 名单行省略：否则长名字折行 → 行高不再等于 ROW_H → 算式算矮 → 末尾被裁
+    const rowNameAt = css.indexOf(".cxp-row__nm{");
+    ok(rowNameAt > 0, "[37] provider 名单行省略规则存在");
+    const rowName = css.slice(rowNameAt, css.indexOf("}", rowNameAt));
+    ok(rowName.indexOf("white-space:nowrap") > 0 && rowName.indexOf("text-overflow:ellipsis") > 0,
+      "[37] provider 名压成一行省略号（行高重新恒等于算式值）");
   }
 
   // ── #4 快/慢档：data-slide 得有对应规则，否则那一整套是死代码 ─────────────────
